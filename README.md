@@ -1,3 +1,6 @@
+<p align="center">
+  <img src="icon.png" width="160" alt="Chaos Disco Matrix icon: a black chaos star with a blue disco ball in its center ring">
+</p>
 ![Main Icon](icon.png)
 # 🪩 Chaos Disco Matrix
 
