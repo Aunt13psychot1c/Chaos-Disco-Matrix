@@ -73,6 +73,8 @@ button.save{background:#fff;border-color:var(--blue);color:#05070d}
 button[hidden]{display:none}
 button:focus-visible,textarea:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:2px;box-shadow:0 0 0 6px var(--blue)}
 .msg{font-size:14px;color:var(--mut);flex:1 1 100%;margin:0}
+#toast{white-space:pre-line;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:99999;background:#000;color:#39ff14;border:4px solid #ff2bd6;border-radius:18px;padding:22px 28px;font:700 20px Rubik,sans-serif;text-align:center;box-shadow:0 0 30px #ff2bd6;max-width:85vw;display:none}
+#toast.show{display:block}
 label{display:block;font-size:14px;color:var(--mut);margin-bottom:6px}
 textarea{width:100%;min-height:190px;resize:vertical;font:16px/1.5 'Space Mono',monospace;background:var(--field);color:var(--ink);border:2px solid var(--blue);border-radius:10px;padding:10px}
 .small{font-size:13px;color:var(--mut);margin:6px 0 0}
@@ -108,6 +110,7 @@ body.clear .stage{background:repeating-conic-gradient(#222 0 25%,#333 0 50%) 0 0
     <button id="hide">Hide controls</button>
     <button id="fs">Full screen</button>
     <button id="theme">Light mode</button>
+    <div id="toast" role="status" aria-live="polite"></div>
     <p class="msg" id="msg">Record plays your lines (and your song) from the top and captures just the stage. In tap mode, you tap each line in and out.</p>
   </div>
   <div>
@@ -432,6 +435,7 @@ function playFromTop(){start();if(audio&&audio.src){ensureGraph();audio.currentT
 let paused=false,pauseAt=0;
 let recording=false,recorder=null,chunks=[],recStart=0,videoBlob=null,videoExt='webm';
 const msg=t=>{$('msg').textContent=t};
+let toastT;function toast(t,stay){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(toastT);if(!stay)toastT=setTimeout(()=>e.classList.remove('show'),3000)}
 $('rec').addEventListener('click',async()=>{
   if(recording){stopRec();return}
   let ext=$('fmt').value;if(S.bgMode==='clear')ext='webm';
@@ -459,13 +463,13 @@ async function appSave(name,data){
   const blob=data instanceof Blob?data:new Blob([data]);
   const id=ChaosApp.begin(name,blob.type||'');if(!id)throw new Error('begin');
   const CH=786432;
-  for(let o=0;o<blob.size;o+=CH){
+  for(let o=0;o<blob.size;o+=CH){toast('💾 Saving... '+Math.min(99,Math.round(o/blob.size*100))+'%',true);
     const b64=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=rej;r.readAsDataURL(blob.slice(o,o+CH))});
     if(!ChaosApp.append(id,b64))throw new Error('append')}
   if(!ChaosApp.finish(id))throw new Error('finish')
 }
 async function saveFile(name,data){
-  if(window.ChaosApp){try{await appSave(name,data);msg('Saved to Downloads / Chaos Disco Matrix!')}catch(e){msg("Couldn't save that one. Try again.")}return}
+  if(window.ChaosApp){const b=$('save');b.disabled=true;toast('💾 Saving... 0%',true);try{await appSave(name,data);msg('Saved to Downloads / Chaos Disco Matrix!');toast('✅ Saved! 🪩\nDownloads / Chaos Disco Matrix')}catch(e){msg("Couldn't save that one. Try again.");toast("❌ Couldn't save. Try again.")}b.disabled=false;return}
   let dl=null;try{if(window.claude&&window.claude.use)dl=await window.claude.use('downloads')}catch(e){}
   if(!dl){const blob=data instanceof Blob?data:new Blob([data]),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);msg('Saved! Check your downloads.');return}
   try{await dl.save({filename:name,data});msg('Saved!')}
