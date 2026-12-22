@@ -107,6 +107,8 @@ body.clear .stage{background:repeating-conic-gradient(#222 0 25%,#333 0 50%) 0 0
     <button id="pause" hidden>Pause</button>
     <button id="eris" title="Randomly rerolls 3 or 4 settings">🌀 Eris</button>
     <button class="save" id="save" hidden>Save video</button>
+    <button class="save" id="recover" hidden>♻️ Recover your last video</button>
+    <button id="toss" hidden>Toss it</button>
     <button id="hide">Hide controls</button>
     <button id="fs">Full screen</button>
     <button id="theme">Light mode</button>
@@ -438,6 +440,7 @@ const msg=t=>{$('msg').textContent=t};
 let toastT;function toast(t,stay){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(toastT);if(!stay)toastT=setTimeout(()=>e.classList.remove('show'),3000)}
 $('rec').addEventListener('click',async()=>{
   if(recording){stopRec();return}
+  if(!$('recover').hidden&&!tossOK){tossOK=true;msg('You have a video from last time that never got saved. Tap Recover your last video first, or tap Record video again to toss it and start fresh.');toast('♻️ Unsaved video found\nRecover it first, or tap\nRecord video again to start fresh.');return}
   let ext=$('fmt').value;if(S.bgMode==='clear')ext='webm';
   const mime=mimeFor(ext);
   if(!mime||!cv.captureStream){msg("This browser can't record the stage. Try Chrome, or use your phone's screen recorder.");return}
@@ -447,16 +450,18 @@ $('rec').addEventListener('click',async()=>{
   const fps=+S.fps||30,stream=cv.captureStream(fps);
   if(audio&&audio.src&&aDest)aDest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
   try{recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:fps>30?10e6:6e6})}catch(e){msg("Recording didn't start in this browser.");return}
-  videoExt=ext;
-  recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+  videoExt=ext;tossOK=false;showRescue(false);rescueStart(mime,ext);
+  recorder.ondataavailable=e=>{if(e.data&&e.data.size){chunks.push(e.data);rescueAdd(e.data)}};
   recorder.onstop=()=>{videoBlob=new Blob(chunks,{type:mime});$('save').hidden=false;msg('Done! Tap Save video to keep it.')};
   recorder.start(250);recording=true;paused=false;recStart=performance.now();$('pause').hidden=false;$('pause').textContent='Pause';
+  autoPaused=false;armed=stageSeen;wakeOn();
   $('recTag').classList.add('on');$('rec').textContent='Stop recording';
   msg(S.bgMode==='clear'?'Recording see-through WebM. Some phones fill the see-through part with black.':'Recording from the top...');
 });
 function stopRec(){if(!recording)return;recording=false;paused=false;$('pause').hidden=true;$('recTag').classList.remove('on');$('rec').textContent='Record video';
   try{recorder.stop()}catch(e){}
   if(audio)audio.pause();
+  autoPaused=false;wakeOff();
   phase=S.loop?'rest':'done';timer=1.5;resize()}
 /* in the phone app: hand the file to the app in pieces so big videos fit, and it saves to Downloads */
 async function appSave(name,data){
@@ -469,21 +474,64 @@ async function appSave(name,data){
   if(!ChaosApp.finish(id))throw new Error('finish')
 }
 async function saveFile(name,data){
-  if(window.ChaosApp){const b=$('save');b.disabled=true;toast('💾 Saving... 0%',true);try{await appSave(name,data);msg('Saved to Downloads / Chaos Disco Matrix!');toast('✅ Saved! 🪩\nDownloads / Chaos Disco Matrix')}catch(e){msg("Couldn't save that one. Try again.");toast("❌ Couldn't save. Try again.")}b.disabled=false;return}
+  if(window.ChaosApp){const b=$('save');b.disabled=true;toast('💾 Saving... 0%',true);let ok=false;try{await appSave(name,data);ok=true;msg('Saved to Downloads / Chaos Disco Matrix!');toast('✅ Saved! 🪩\nDownloads / Chaos Disco Matrix')}catch(e){msg("Couldn't save that one. Try again.");toast("❌ Couldn't save. Try again.")}b.disabled=false;return ok}
   let dl=null;try{if(window.claude&&window.claude.use)dl=await window.claude.use('downloads')}catch(e){}
-  if(!dl){const blob=data instanceof Blob?data:new Blob([data]),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);msg('Saved! Check your downloads.');return}
-  try{await dl.save({filename:name,data});msg('Saved!')}
+  if(!dl){const blob=data instanceof Blob?data:new Blob([data]),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);msg('Saved! Check your downloads.');return true}
+  try{await dl.save({filename:name,data});msg('Saved!');return true}
   catch(e){const c=e&&e.code;
     msg(c==='declined'?'Save canceled. Tap again to try.':c==='host_unavailable'?"This app can't save files. Open the page in your phone's browser or on a computer to save it.":c==='rate_limited'?'One moment, then try again.':"Couldn't save here. Try opening the page in a browser.")}
 }
 $('eris').addEventListener('click',()=>{erisRoll();if(cap)cap=layout(cap.text);msg('🌀 Eris has entered the building.')});
-$('pause').addEventListener('click',()=>{if(!recording)return;
-  if(!paused){paused=true;pauseAt=performance.now();try{recorder.pause()}catch(e){}if(audio)audio.pause();
-    $('pause').textContent='Resume';$('recTag').textContent+=' ⏸';msg('Paused. Change colors, pictures, or your next lines, then hit Resume. It all stays one video.')}
-  else{const gap=performance.now()-pauseAt;recStart+=gap;clock0+=gap;paused=false;
+function pauseRec(why){if(!recording||paused)return;
+  paused=true;pauseAt=performance.now();try{recorder.requestData()}catch(e){}try{recorder.pause()}catch(e){}if(audio)audio.pause();
+  $('pause').textContent='Resume';$('recTag').textContent+=' ⏸';autoPaused=!!why;
+  if(why){msg('Auto-paused because '+why+'. Your video is safe. Hit Resume when you are ready.');toast('⏸ Auto-paused\nYour video is safe.\nHit Resume when you are ready.')}
+  else msg('Paused. Change colors, pictures, or your next lines, then hit Resume. It all stays one video.')}
+function resumeRec(){if(!recording||!paused)return;
+  const gap=performance.now()-pauseAt;recStart+=gap;clock0+=gap;paused=false;autoPaused=false;armed=stageSeen;
     if(audio&&audio.src){ensureGraph();audio.play().catch(()=>{})}try{recorder.resume()}catch(e){}
-    $('pause').textContent='Pause';msg('Recording...')}});
-$('save').addEventListener('click',()=>{if(videoBlob)saveFile('chaotic-lyrics.'+videoExt,videoBlob)});
+    $('pause').textContent='Pause';msg('Recording...');wakeOn()}
+$('pause').addEventListener('click',()=>{if(!recording)return;if(!paused)pauseRec();else resumeRec()});
+$('save').addEventListener('click',async()=>{if(videoBlob&&await saveFile('chaotic-lyrics.'+videoExt,videoBlob))rescueClear()});
+
+/* KEEP VIDEOS SAFE: auto-pause when the stage scrolls off screen, a file picker opens, or the app goes to the background.
+   It never resumes by itself. It waits for you to hit Resume. */
+let autoPaused=false,stageSeen=true,armed=true,tossOK=false;
+const stillPaused=()=>{if(recording&&paused&&autoPaused)toast('⏸ Still paused\nHit Resume when you are ready.')};
+if('IntersectionObserver' in window)new IntersectionObserver(es=>{const e=es[es.length-1],was=stageSeen;
+  stageSeen=e.isIntersecting&&e.intersectionRatio>=.2;
+  if(stageSeen){armed=true;if(!was)stillPaused()}
+  else if(armed)pauseRec('the stage scrolled off screen')},{threshold:[0,.2,.5,1]}).observe(stage);
+document.addEventListener('click',e=>{if(!recording||paused||!e.target.closest)return;const el=e.target.closest('input[type=file],label');
+  const f=el&&(el.tagName==='LABEL'?el.control:el);if(f&&f.type==='file')pauseRec('a file picker opened')},true);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseRec('the app went to the background');else if(recording){wakeOn();stillPaused()}});
+window.addEventListener('pagehide',()=>pauseRec('the app went to the background'));
+
+/* keep the screen awake while recording (quietly does nothing where it isn't supported) */
+let wake=null;
+async function wakeOn(){try{if(recording&&!wake&&navigator.wakeLock&&!document.hidden){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>{wake=null})}}catch(e){wake=null}}
+function wakeOff(){try{if(wake)wake.release()}catch(e){}wake=null}
+
+/* SAFETY NET: every piece of the video also gets tucked away on the device as it records.
+   If the page reloads or the app crashes, the Recover button brings it back. Cleared once you save. */
+let rdb=null,rChain=Promise.resolve();
+function rOpen(){if(rdb)return Promise.resolve(rdb);return new Promise((res,rej)=>{if(!window.indexedDB)return rej(new Error('no db'));
+  const q=indexedDB.open('chaosRescue',1);q.onupgradeneeded=()=>{const d=q.result;d.createObjectStore('bits',{autoIncrement:true});d.createObjectStore('info')};
+  q.onsuccess=()=>{rdb=q.result;res(rdb)};q.onerror=()=>rej(q.error)})}
+function rTx(mode,fn){return rOpen().then(d=>new Promise((res,rej)=>{const t=d.transaction(['bits','info'],mode),r=fn(t);
+  t.oncomplete=()=>res(typeof r==='function'?r():undefined);t.onerror=t.onabort=()=>rej(t.error)}))}
+function rQueue(fn){rChain=rChain.then(fn).catch(()=>{});return rChain}
+function rescueStart(mime,ext){return rQueue(()=>rTx('readwrite',t=>{t.objectStore('bits').clear();t.objectStore('info').put({mime,ext,at:Date.now()},'cur')}))}
+function rescueAdd(b){return rQueue(()=>rTx('readwrite',t=>{t.objectStore('bits').add(b)}))}
+function rescueClear(){showRescue(false);return rQueue(()=>rTx('readwrite',t=>{t.objectStore('bits').clear();t.objectStore('info').delete('cur')}))}
+function rescueGet(){return rTx('readonly',t=>{const a=t.objectStore('bits').getAll(),i=t.objectStore('info').get('cur');return()=>({bits:a.result||[],info:i.result||{}})})}
+function showRescue(on){$('recover').hidden=!on;$('toss').hidden=!on}
+rescueGet().then(r=>{if(r.bits.length&&!recording){showRescue(true);msg("Found a video from last time that never got saved. Tap Recover your last video to save it, or Toss it.")}}).catch(()=>{});
+$('recover').addEventListener('click',async()=>{let r=null;try{r=await rescueGet()}catch(e){}
+  if(!r||!r.bits.length){showRescue(false);msg('Nothing left to recover.');return}
+  const ext=r.info.ext||'webm',blob=new Blob(r.bits,{type:r.info.mime||'video/'+ext});
+  if(await saveFile('chaotic-lyrics-recovered.'+ext,blob))rescueClear()});
+$('toss').addEventListener('click',()=>{rescueClear();tossOK=false;msg('Tossed it. Ready for a fresh one.')});
 
 /* caption timer */
 const ft=t=>{t=Math.max(0,t);const m=Math.floor(t/60),sec=t-m*60;return String(m).padStart(2,'0')+':'+sec.toFixed(2).padStart(5,'0')};
